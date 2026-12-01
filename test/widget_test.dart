@@ -1,30 +1,112 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'package:yoursavings/main.dart';
+import 'package:path/path.dart' as path;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:yoursavings/data/app_database.dart';
+import 'package:yoursavings/services/notification_service.dart';
+import 'package:yoursavings/app/app_shell.dart';
+import 'package:yoursavings/app/app_theme.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  TestWidgetsFlutterBinding.ensureInitialized();
+  sqfliteFfiInit();
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  testWidgets('navigation opens the planned feature sections', (tester) async {
+    final database = (await tester.runAsync(_testDatabase))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          database: database,
+          notifications: NotificationService(),
+          selectedTheme: AppThemeChoice.naturalLight,
+          appLockEnabled: false,
+          metalPricesEnabled: false,
+          budgetNotificationsEnabled: false,
+          onThemeChanged: (_) async {},
+          onAppLockChanged: (_) async => true,
+          onMetalPricesChanged: (_) async {},
+          onBudgetNotificationsChanged: (_) async => true,
+        ),
+      ),
+    );
+    await _pumpDatabase(tester);
+    expect(find.text('Your finances'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.tap(find.text('Expenses').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpDatabase(tester);
+    expect(find.text('A fresh start'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.text('Calendar').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpDatabase(tester);
+    expect(find.text('Nothing planned for this day.'), findsOneWidget);
+
+    await tester.tap(find.text('Period').last);
+    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpDatabase(tester);
+    expect(find.text('Cycle care'), findsOneWidget);
+
+    await tester.tap(find.text('Journal'));
+    await tester.pump(const Duration(milliseconds: 600));
+    await _pumpDatabase(tester);
+    expect(find.text('A quiet place to write'), findsOneWidget);
+    await tester.runAsync(database.close);
   });
+
+  testWidgets('theme selection calls the settings callback', (tester) async {
+    final database = (await tester.runAsync(_testDatabase))!;
+    AppThemeChoice? selected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          database: database,
+          notifications: NotificationService(),
+          selectedTheme: AppThemeChoice.naturalLight,
+          appLockEnabled: false,
+          metalPricesEnabled: false,
+          budgetNotificationsEnabled: false,
+          onThemeChanged: (theme) async => selected = theme,
+          onAppLockChanged: (_) async => true,
+          onMetalPricesChanged: (_) async {},
+          onBudgetNotificationsChanged: (_) async => true,
+        ),
+      ),
+    );
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<AppThemeChoice>));
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('Feminine').last);
+    await tester.pump(const Duration(milliseconds: 600));
+
+    expect(selected, AppThemeChoice.feminine);
+    await tester.runAsync(database.close);
+  });
+}
+
+Future<Database> _testDatabase() async {
+  final temporaryDirectory = await Directory.systemTemp.createTemp(
+    'yoursavings_widget_',
+  );
+  final instance = AppDatabase.forTesting(
+    factory: databaseFactoryFfi,
+    path: path.join(temporaryDirectory.path, 'test.db'),
+  );
+  final database = await instance.open();
+  addTearDown(() async {
+    await instance.close();
+    await temporaryDirectory.delete(recursive: true);
+  });
+  return database;
+}
+
+Future<void> _pumpDatabase(WidgetTester tester) async {
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 250)),
+  );
+  await tester.pump();
 }

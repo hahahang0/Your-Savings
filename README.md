@@ -1,17 +1,19 @@
-# yoursavings
+# YourSavings
 
-A new Flutter project.
+YourSavings is an offline-first personal finance and wellbeing app for Android and iOS. Personal records are stored on-device in an encrypted SQLite database; cycle and journal data are not sent to a server. The database key is kept in the operating system's secure storage.
 
-## Getting Started
+## Build phases
 
-This project is a starting point for a Flutter application.
+See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the phased delivery plan and current progress. Phases 1–5 provide the local finance, calendar, cycle, journal, reminder, theme, lock, and optional market-price features. Local export/import and device-level release checks remain in Phase 6.
 
-A few resources to get you started if this is your first Flutter project:
+## Development
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Use the Flutter SDK version specified by `pubspec.yaml` (`^3.14.0` Dart, Flutter 3.47 or newer). On this machine, Flutter is installed at `C:\Users\DELL\Develop\flutter\bin\flutter.bat`.
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```powershell
+flutter pub get
+flutter analyze
+flutter test
+```
+
+The encrypted database targets Android and iOS. Tests use SQLite FFI to exercise the schema and repositories without a device. Android release builds keep SQLCipher native classes during shrinking. Android app backup is disabled; export/import remains planned before release.
