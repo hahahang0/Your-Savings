@@ -57,10 +57,98 @@ void main() {
 
     await repository.deleteCustomCategory('custom-food');
     categories = await repository.categories();
-    expect(categories, hasLength(11));
+    expect(categories, hasLength(12));
     await repository.deleteCustomCategory('default-1');
-    expect(await repository.categories(), hasLength(11));
+    expect(await repository.categories(), hasLength(12));
   });
+
+  test(
+    'tracks balances across multiple accounts and transaction changes',
+    () async {
+      final bankId = await repository.saveAccount(
+        kind: 'bank',
+        name: 'NIC Asia',
+        openingBalanceMinor: 100000000,
+      );
+      final walletId = await repository.saveAccount(
+        kind: 'ewallet',
+        name: 'eSewa',
+        openingBalanceMinor: 1000000,
+      );
+      final salary = (await repository.categories()).singleWhere(
+        (row) => row['name'] == 'Salary',
+      );
+
+      await repository.saveTransaction(
+        id: 'salary-one',
+        kind: EntryKind.income,
+        amountMinor: 2500000,
+        categoryId: salary['id']! as String,
+        occurredAt: DateTime(2026, 12, 2),
+        accountId: bankId,
+      );
+      await repository.saveTransaction(
+        kind: EntryKind.income,
+        amountMinor: 500000,
+        categoryId: salary['id']! as String,
+        occurredAt: DateTime(2026, 12, 2),
+        accountId: walletId,
+      );
+      var accounts = await repository.accounts();
+      expect(
+        accounts.singleWhere((row) => row['id'] == bankId)['balance_minor'],
+        102500000,
+      );
+      expect(
+        accounts.singleWhere((row) => row['id'] == walletId)['balance_minor'],
+        1500000,
+      );
+
+      await repository.saveTransaction(
+        id: 'salary-one',
+        kind: EntryKind.income,
+        amountMinor: 3000000,
+        categoryId: salary['id']! as String,
+        occurredAt: DateTime(2026, 12, 2),
+        accountId: walletId,
+      );
+      accounts = await repository.accounts();
+      expect(
+        accounts.singleWhere((row) => row['id'] == bankId)['balance_minor'],
+        100000000,
+      );
+      expect(
+        accounts.singleWhere((row) => row['id'] == walletId)['balance_minor'],
+        4500000,
+      );
+
+      final bankRows = await repository.transactions(kind: EntryKind.income);
+      expect(
+        bankRows.singleWhere(
+          (row) => row['id'] == 'salary-one',
+        )['account_name'],
+        'eSewa',
+      );
+      await repository.deleteTransaction('salary-one');
+      accounts = await repository.accounts();
+      expect(
+        accounts.singleWhere((row) => row['id'] == walletId)['balance_minor'],
+        1500000,
+      );
+
+      await repository.saveAccount(
+        id: bankId,
+        kind: 'bank',
+        name: 'NIC Asia',
+        openingBalanceMinor: 105000000,
+      );
+      accounts = await repository.accounts();
+      expect(
+        accounts.singleWhere((row) => row['id'] == bankId)['balance_minor'],
+        105000000,
+      );
+    },
+  );
 
   test('calculates all-time, daily, weekly, and monthly totals', () async {
     final now = DateTime(2026, 12, 2, 12);

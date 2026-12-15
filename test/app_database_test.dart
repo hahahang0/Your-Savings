@@ -33,6 +33,7 @@ void main() {
           'categories',
           'transactions',
           'budgets',
+          'finance_accounts',
           'calendar_events',
           'tasks',
           'cycle_entries',
@@ -42,7 +43,7 @@ void main() {
         ]),
       );
       final categories = await connection.query('categories');
-      expect(categories, hasLength(11));
+      expect(categories, hasLength(12));
       expect(categories.first['is_default'], 1);
       await SettingsRepository(connection).writeTheme('dark');
       await database.close();
@@ -71,6 +72,27 @@ void main() {
         options: OpenDatabaseOptions(
           version: 1,
           onCreate: (database, _) async {
+            await database.execute('''
+            CREATE TABLE categories (
+              id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+              icon_code INTEGER NOT NULL, color_value INTEGER NOT NULL,
+              is_default INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+            await database.insert('categories', {
+              'id': 'default-1',
+              'name': 'Other',
+              'icon_code': 0,
+              'color_value': 0,
+              'is_default': 1,
+            });
+            await database.execute('''
+            CREATE TABLE transactions (
+              id TEXT PRIMARY KEY, type TEXT NOT NULL, amount_minor INTEGER NOT NULL,
+              category_id TEXT, occurred_at TEXT NOT NULL, note TEXT,
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )
+          ''');
             await database.execute('''
             CREATE TABLE calendar_events (
               id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT,

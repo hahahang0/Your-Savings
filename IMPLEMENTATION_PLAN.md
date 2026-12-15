@@ -20,6 +20,8 @@
 **Complete**
 
 - Implement categories, income and expense CRUD, filters, reporting totals, budget periods, and useful charts.
+- Track starting and current balances across multiple bank, e-wallet (including eSewa and Khalti), cash, and other accounts; attach income and expenses to an account. Salary is available as an income category.
+- Put the global add income/expense action in the center of the bottom navigation.
 - Add calculation, category, budget, and persistence tests.
 - Dashboard shows balances, daily/weekly/monthly spend, category breakdown, income-versus-expense comparison, recent transactions, and remaining budget progress.
 

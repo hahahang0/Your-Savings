@@ -5,6 +5,7 @@ import 'package:sqflite_sqlcipher/sqlite_api.dart' show Database;
 
 import '../features/calendar/calendar_screen.dart';
 import '../features/finance/finance_screens.dart';
+import '../features/finance/finance_repository.dart';
 import '../features/journal/journal_screen.dart';
 import '../features/metals/metal_price_screen.dart';
 import '../features/period/period_screen.dart';
@@ -46,34 +47,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _selectedIndex = 0;
-
-  static const _destinations = <NavigationDestination>[
-    NavigationDestination(
-      icon: Icon(Icons.space_dashboard_outlined),
-      selectedIcon: Icon(Icons.space_dashboard_rounded),
-      label: 'Home',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.receipt_long_outlined),
-      selectedIcon: Icon(Icons.receipt_long_rounded),
-      label: 'Expenses',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.calendar_month_outlined),
-      selectedIcon: Icon(Icons.calendar_month_rounded),
-      label: 'Calendar',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.water_drop_outlined),
-      selectedIcon: Icon(Icons.water_drop_rounded),
-      label: 'Period',
-    ),
-    NavigationDestination(
-      icon: Icon(Icons.menu_book_outlined),
-      selectedIcon: Icon(Icons.menu_book_rounded),
-      label: 'Journal',
-    ),
-  ];
+  int _financeRevision = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -100,13 +74,138 @@ class _AppShellState extends State<AppShell> {
         ],
       ),
       body: SafeArea(child: _screenForIndex()),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _selectedIndex,
-        onDestinationSelected: (index) =>
-            setState(() => _selectedIndex = index),
-        destinations: _destinations,
+      bottomNavigationBar: BottomAppBar(
+        padding: EdgeInsets.zero,
+        height: 76,
+        child: SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _navItem(
+                        0,
+                        Icons.space_dashboard_outlined,
+                        'Home',
+                      ),
+                    ),
+                    Expanded(
+                      child: _navItem(
+                        1,
+                        Icons.receipt_long_outlined,
+                        'Expenses',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(
+                width: 66,
+                child: Center(
+                  child: FloatingActionButton(
+                    heroTag: 'add-finance-entry',
+                    tooltip: 'Add income or expense',
+                    onPressed: _addFinanceEntry,
+                    child: const Icon(Icons.add_rounded, size: 30),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _navItem(
+                        2,
+                        Icons.calendar_month_outlined,
+                        'Calendar',
+                      ),
+                    ),
+                    Expanded(
+                      child: _navItem(3, Icons.water_drop_outlined, 'Period'),
+                    ),
+                    Expanded(
+                      child: _navItem(4, Icons.menu_book_outlined, 'Journal'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
+  }
+
+  Widget _navItem(int index, IconData icon, String label) {
+    final selected = _selectedIndex == index;
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        onTap: () => setState(() => _selectedIndex = index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 21,
+                color: selected ? colors.primary : colors.onSurfaceVariant,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: 9,
+                  color: selected ? colors.primary : colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _addFinanceEntry() async {
+    setState(() => _selectedIndex = 1);
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    final saved = await showFinanceTransactionEditor(context, widget.database);
+    if (saved == true && mounted) {
+      setState(() => _financeRevision++);
+      await _checkBudgetNotification();
+    }
+  }
+
+  Future<void> _checkBudgetNotification() async {
+    if (!widget.budgetNotificationsEnabled) return;
+    final repository = FinanceRepository(widget.database);
+    var warning = false;
+    for (final budget in await repository.budgets()) {
+      if (budget['enabled'] != 1) continue;
+      final cadence = budget['cadence']! as String;
+      final limit = (budget['limit_minor'] as num).toInt();
+      if (limit > 0 &&
+          await repository.spentForCadence(cadence) >= limit * .8) {
+        warning = true;
+        break;
+      }
+    }
+    if (warning) {
+      await widget.notifications.show(
+        key: 'budget-approach',
+        title: 'YourSavings budget update',
+        body: 'You are nearing or over one of your spending limits.',
+      );
+    }
   }
 
   Future<void> _openSettings() async {
@@ -127,8 +226,12 @@ class _AppShellState extends State<AppShell> {
   }
 
   Widget _screenForIndex() => switch (_selectedIndex) {
-    0 => DashboardScreen(database: widget.database),
+    0 => DashboardScreen(
+      key: ValueKey('dashboard-$_financeRevision'),
+      database: widget.database,
+    ),
     1 => FinanceScreen(
+      key: ValueKey('finance-$_financeRevision'),
       database: widget.database,
       notifications: widget.notifications,
       budgetNotificationsEnabled: widget.budgetNotificationsEnabled,

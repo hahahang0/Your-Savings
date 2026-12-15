@@ -1,7 +1,7 @@
 import 'dart:math';
 
 import 'package:sqflite_sqlcipher/sqlite_api.dart'
-    show ConflictAlgorithm, Database;
+    show ConflictAlgorithm, Database, Transaction;
 
 enum EntryKind { income, expense }
 
@@ -15,6 +15,7 @@ class FinanceSnapshot {
     required this.byCategory,
     required this.recent,
     required this.budgets,
+    required this.accounts,
   });
 
   final int incomeMinor;
@@ -25,6 +26,7 @@ class FinanceSnapshot {
   final Map<String, int> byCategory;
   final List<Map<String, Object?>> recent;
   final List<Map<String, Object?>> budgets;
+  final List<Map<String, Object?>> accounts;
 }
 
 class FinanceRepository {
@@ -67,6 +69,64 @@ class FinanceRepository {
     );
   }
 
+  Future<List<Map<String, Object?>>> accounts() => database.query(
+    'finance_accounts',
+    orderBy: "CASE kind WHEN 'bank' THEN 0 WHEN 'ewallet' THEN 1 WHEN 'cash' THEN 2 ELSE 3 END, name COLLATE NOCASE",
+  );
+
+  Future<String> saveAccount({
+    String? id,
+    required String kind,
+    required String name,
+    required int openingBalanceMinor,
+  }) async {
+    final normalizedName = name.trim();
+    final now = DateTime.now().toIso8601String();
+    final accountId = id ?? _id();
+    await database.transaction((txn) async {
+      if (id == null) {
+        await txn.insert('finance_accounts', {
+          'id': accountId,
+          'kind': kind,
+          'name': normalizedName,
+          'opening_balance_minor': openingBalanceMinor,
+          'balance_minor': openingBalanceMinor,
+          'created_at': now,
+          'updated_at': now,
+        });
+      } else {
+        final rows = await txn.query(
+          'finance_accounts',
+          columns: ['opening_balance_minor', 'balance_minor'],
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isEmpty) throw StateError('Account no longer exists.');
+        final previousOpening = (rows.single['opening_balance_minor'] as num)
+            .toInt();
+        final currentBalance = (rows.single['balance_minor'] as num).toInt();
+        await txn.update(
+          'finance_accounts',
+          {
+            'kind': kind,
+            'name': normalizedName,
+            'opening_balance_minor': openingBalanceMinor,
+            'balance_minor':
+                currentBalance + openingBalanceMinor - previousOpening,
+            'updated_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    });
+    return accountId;
+  }
+
+  Future<void> deleteAccount(String id) =>
+      database.delete('finance_accounts', where: 'id = ?', whereArgs: [id]);
+
   Future<List<Map<String, Object?>>> transactions({
     EntryKind? kind,
     String? categoryId,
@@ -92,9 +152,11 @@ class FinanceRepository {
       args.add(_dateStart(end.add(const Duration(days: 1))));
     }
     return database.rawQuery('''
-      SELECT t.*, c.name AS category_name, c.icon_code, c.color_value
+      SELECT t.*, c.name AS category_name, c.icon_code, c.color_value,
+             a.name AS account_name, a.kind AS account_kind
       FROM transactions t
       LEFT JOIN categories c ON c.id = t.category_id
+      LEFT JOIN finance_accounts a ON a.id = t.account_id
       ${filters.isEmpty ? '' : 'WHERE ${filters.join(' AND ')}'}
       ORDER BY t.occurred_at DESC, t.created_at DESC
     ''', args);
@@ -106,32 +168,90 @@ class FinanceRepository {
     required int amountMinor,
     required String? categoryId,
     required DateTime occurredAt,
+    String? accountId,
     String? note,
   }) async {
     final now = DateTime.now().toIso8601String();
-    final existing = id == null
-        ? null
-        : await database.query(
-            'transactions',
-            columns: ['created_at'],
-            where: 'id = ?',
-            whereArgs: [id],
-            limit: 1,
-          );
-    await database.insert('transactions', {
-      'id': id ?? _id(),
-      'type': kind.name,
-      'amount_minor': amountMinor,
-      'category_id': categoryId,
-      'occurred_at': occurredAt.toIso8601String(),
-      'note': note?.trim().isEmpty ?? true ? null : note!.trim(),
-      'created_at': existing?.first['created_at'] ?? now,
-      'updated_at': now,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await database.transaction((txn) async {
+      final existing = id == null
+          ? null
+          : await txn.query(
+              'transactions',
+              where: 'id = ?',
+              whereArgs: [id],
+              limit: 1,
+            );
+      if (existing != null && existing.isNotEmpty) {
+        await _changeAccountBalance(
+          txn,
+          existing.single['account_id'] as String?,
+          _signedAmount(
+            existing.single['type']! as String,
+            (existing.single['amount_minor'] as num).toInt(),
+          ),
+          reverse: true,
+        );
+      }
+      final transactionId = id ?? _id();
+      await txn.insert('transactions', {
+        'id': transactionId,
+        'type': kind.name,
+        'amount_minor': amountMinor,
+        'category_id': categoryId,
+        'account_id': accountId,
+        'occurred_at': occurredAt.toIso8601String(),
+        'note': note?.trim().isEmpty ?? true ? null : note!.trim(),
+        'created_at': existing?.firstOrNull?['created_at'] ?? now,
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await _changeAccountBalance(
+        txn,
+        accountId,
+        _signedAmount(kind.name, amountMinor),
+      );
+    });
   }
 
   Future<void> deleteTransaction(String id) =>
-      database.delete('transactions', where: 'id = ?', whereArgs: [id]);
+      database.transaction((txn) async {
+        final rows = await txn.query(
+          'transactions',
+          where: 'id = ?',
+          whereArgs: [id],
+          limit: 1,
+        );
+        if (rows.isEmpty) return;
+        await _changeAccountBalance(
+          txn,
+          rows.single['account_id'] as String?,
+          _signedAmount(
+            rows.single['type']! as String,
+            (rows.single['amount_minor'] as num).toInt(),
+          ),
+          reverse: true,
+        );
+        await txn.delete('transactions', where: 'id = ?', whereArgs: [id]);
+      });
+
+  Future<void> _changeAccountBalance(
+    Transaction transaction,
+    String? accountId,
+    int signedAmount, {
+    bool reverse = false,
+  }) async {
+    if (accountId == null) return;
+    await transaction.rawUpdate(
+      'UPDATE finance_accounts SET balance_minor = balance_minor + ?, updated_at = ? WHERE id = ?',
+      [
+        reverse ? -signedAmount : signedAmount,
+        DateTime.now().toIso8601String(),
+        accountId,
+      ],
+    );
+  }
+
+  int _signedAmount(String type, int amountMinor) =>
+      type == EntryKind.income.name ? amountMinor : -amountMinor;
 
   Future<void> setBudget({
     required String cadence,
@@ -188,8 +308,10 @@ class FinanceRepository {
       [_dateStart(firstOfMonth)],
     );
     final recent = await database.rawQuery('''
-      SELECT t.*, c.name AS category_name, c.icon_code, c.color_value
+      SELECT t.*, c.name AS category_name, c.icon_code, c.color_value,
+             a.name AS account_name, a.kind AS account_kind
       FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
+      LEFT JOIN finance_accounts a ON a.id = t.account_id
       ORDER BY t.occurred_at DESC LIMIT 5
     ''');
     return FinanceSnapshot(
@@ -206,6 +328,7 @@ class FinanceRepository {
       },
       recent: recent,
       budgets: await budgets(),
+      accounts: await accounts(),
     );
   }
 

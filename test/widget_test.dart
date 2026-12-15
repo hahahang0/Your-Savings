@@ -86,6 +86,38 @@ void main() {
     expect(selected, AppThemeChoice.feminine);
     await tester.runAsync(database.close);
   });
+
+  testWidgets('center add button opens the income and expense form', (
+    tester,
+  ) async {
+    final database = (await tester.runAsync(_testDatabase))!;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AppShell(
+          database: database,
+          notifications: NotificationService(),
+          selectedTheme: AppThemeChoice.naturalLight,
+          appLockEnabled: false,
+          metalPricesEnabled: false,
+          budgetNotificationsEnabled: false,
+          onThemeChanged: (_) async {},
+          onAppLockChanged: (_) async => true,
+          onMetalPricesChanged: (_) async {},
+          onBudgetNotificationsChanged: (_) async => true,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Add income or expense'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await _pumpDatabase(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Add transaction'), findsOneWidget);
+    expect(find.text('Where is this money?'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    expect(find.text('Salary'), findsWidgets);
+    await tester.runAsync(database.close);
+  });
 }
 
 Future<Database> _testDatabase() async {

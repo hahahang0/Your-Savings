@@ -82,6 +82,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   'monthly': data.monthMinor,
                 },
               ),
+              if (data.accounts.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                _AccountBalances(accounts: data.accounts),
+              ],
               if (data.byCategory.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 Text(
@@ -193,6 +197,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Manage accounts',
+                  onPressed: _manageAccounts,
+                  icon: const Icon(Icons.account_balance_wallet_outlined),
+                ),
+                IconButton(
                   tooltip: 'Manage categories',
                   onPressed: _manageCategories,
                   icon: const Icon(Icons.category_outlined),
@@ -238,11 +247,6 @@ class _FinanceScreenState extends State<FinanceScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _editTransaction(null),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Transaction'),
-      ),
     );
   }
 
@@ -252,12 +256,10 @@ class _FinanceScreenState extends State<FinanceScreen> {
   }
 
   Future<void> _editTransaction(Map<String, Object?>? row) async {
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) =>
-          _TransactionEditor(database: widget.database, initial: row),
+    final saved = await showFinanceTransactionEditor(
+      context,
+      widget.database,
+      initial: row,
     );
     if (saved == true) {
       await _reload();
@@ -310,6 +312,16 @@ class _FinanceScreenState extends State<FinanceScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       builder: (_) => _CategoryManager(database: widget.database),
+    );
+    await _reload();
+  }
+
+  Future<void> _manageAccounts() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _AccountManager(repository: _repo),
     );
     await _reload();
   }
@@ -530,6 +542,46 @@ class _BudgetOverview extends StatelessWidget {
   }
 }
 
+class _AccountBalances extends StatelessWidget {
+  const _AccountBalances({required this.accounts});
+  final List<Map<String, Object?>> accounts;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Money by account',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 4),
+          for (final account in accounts)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              leading: Icon(_accountIcon(account['kind']! as String)),
+              title: Text(account['name']! as String),
+              trailing: Text(
+                formatNpr((account['balance_minor'] as num).toInt()),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+IconData _accountIcon(String kind) => switch (kind) {
+  'bank' => Icons.account_balance_outlined,
+  'ewallet' => Icons.account_balance_wallet_outlined,
+  'cash' => Icons.payments_outlined,
+  _ => Icons.savings_outlined,
+};
+
 class _CategoryChart extends StatelessWidget {
   const _CategoryChart({required this.values});
   final Map<String, int> values;
@@ -705,7 +757,7 @@ class _TransactionTile extends StatelessWidget {
         ),
         title: Text((row['category_name'] as String?) ?? 'Other'),
         subtitle: Text(
-          '${DateTime.parse(row['occurred_at']! as String).toLocal().toString().split(' ').first}${(row['note'] as String?)?.isNotEmpty == true ? ' · ${row['note']}' : ''}',
+          '${DateTime.parse(row['occurred_at']! as String).toLocal().toString().split(' ').first}${(row['account_name'] as String?) == null ? '' : ' · ${row['account_name']}'}${(row['note'] as String?)?.isNotEmpty == true ? ' · ${row['note']}' : ''}',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
@@ -829,7 +881,19 @@ class _TransactionEditorState extends State<_TransactionEditor> {
   late final Future<List<Map<String, Object?>>> _categories = FinanceRepository(
     widget.database,
   ).categories();
+  List<Map<String, Object?>> _categoryRows = const [];
+  late Future<List<Map<String, Object?>>> _accounts = FinanceRepository(
+    widget.database,
+  ).accounts();
+  String? _accountId;
   bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _accountId = widget.initial?['account_id'] as String?;
+    _category = widget.initial?['category_id'] as String?;
+  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -863,7 +927,10 @@ class _TransactionEditorState extends State<_TransactionEditor> {
               ),
             ],
             selected: {_kind},
-            onSelectionChanged: (value) => setState(() => _kind = value.first),
+            onSelectionChanged: (value) => setState(() {
+              _kind = value.first;
+              _category = _categoryForKind(_kind);
+            }),
           ),
           const SizedBox(height: 12),
           TextFormField(
@@ -885,8 +952,9 @@ class _TransactionEditorState extends State<_TransactionEditor> {
             future: _categories,
             builder: (context, result) {
               final rows = result.data ?? [];
+              _categoryRows = rows;
               if (_category == null && rows.isNotEmpty) {
-                _category = rows.first['id'] as String;
+                _category = _categoryForKind(_kind);
               }
               return DropdownButtonFormField<String>(
                 initialValue: _category,
@@ -901,6 +969,48 @@ class _TransactionEditorState extends State<_TransactionEditor> {
                 onChanged: (value) => setState(() => _category = value),
               );
             },
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: FutureBuilder<List<Map<String, Object?>>>(
+                  future: _accounts,
+                  builder: (context, result) {
+                    final accounts = result.data ?? const [];
+                    if (_accountId != null &&
+                        !accounts.any(
+                          (account) => account['id'] == _accountId,
+                        )) {
+                      _accountId = null;
+                    }
+                    return DropdownButtonFormField<String?>(
+                      initialValue: _accountId,
+                      decoration: const InputDecoration(
+                        labelText: 'Where is this money?',
+                      ),
+                      items: [
+                        const DropdownMenuItem<String?>(
+                          value: null,
+                          child: Text('Unassigned'),
+                        ),
+                        for (final account in accounts)
+                          DropdownMenuItem<String?>(
+                            value: account['id']! as String,
+                            child: Text(account['name']! as String),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() => _accountId = value),
+                    );
+                  },
+                ),
+              ),
+              IconButton(
+                tooltip: 'Add bank or wallet',
+                onPressed: _addAccount,
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
@@ -933,11 +1043,34 @@ class _TransactionEditorState extends State<_TransactionEditor> {
       firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 365)),
     );
-    if (selected != null) {
+    if (selected != null && mounted) {
       setState(
         () => _date = DateTime(selected.year, selected.month, selected.day),
       );
     }
+  }
+
+  String? _categoryForKind(EntryKind kind) {
+    final preferredName = kind == EntryKind.income ? 'Salary' : null;
+    if (preferredName != null) {
+      for (final row in _categoryRows) {
+        if (row['name'] == preferredName) return row['id'] as String;
+      }
+    } else {
+      for (final row in _categoryRows) {
+        if (row['name'] != 'Salary') return row['id'] as String;
+      }
+    }
+    return _categoryRows.isEmpty ? null : _categoryRows.first['id'] as String;
+  }
+
+  Future<void> _addAccount() async {
+    final id = await showFinanceAccountEditor(context, widget.database);
+    if (id == null || !mounted) return;
+    setState(() {
+      _accountId = id;
+      _accounts = FinanceRepository(widget.database).accounts();
+    });
   }
 
   Future<void> _save() async {
@@ -950,9 +1083,293 @@ class _TransactionEditorState extends State<_TransactionEditor> {
       amountMinor: amount,
       categoryId: _category,
       occurredAt: _date,
+      accountId: _accountId,
       note: _note.text,
     );
     if (mounted) Navigator.pop(context, true);
+  }
+}
+
+Future<bool?> showFinanceTransactionEditor(
+  BuildContext context,
+  Database database, {
+  Map<String, Object?>? initial,
+}) => showModalBottomSheet<bool>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => _TransactionEditor(database: database, initial: initial),
+);
+
+Future<String?> showFinanceAccountEditor(
+  BuildContext context,
+  Database database, {
+  Map<String, Object?>? initial,
+}) => showDialog<String>(
+  context: context,
+  builder: (_) => _FinanceAccountEditor(
+    repository: FinanceRepository(database),
+    initial: initial,
+  ),
+);
+
+class _AccountManager extends StatefulWidget {
+  const _AccountManager({required this.repository});
+  final FinanceRepository repository;
+
+  @override
+  State<_AccountManager> createState() => _AccountManagerState();
+}
+
+class _AccountManagerState extends State<_AccountManager> {
+  late Future<List<Map<String, Object?>>> _accounts = widget.repository
+      .accounts();
+
+  Future<void> _reload() async {
+    setState(() => _accounts = widget.repository.accounts());
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.fromLTRB(
+      16,
+      12,
+      16,
+      MediaQuery.viewInsetsOf(context).bottom + 16,
+    ),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Accounts and wallets',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Add account',
+              onPressed: () async {
+                final id = await showFinanceAccountEditor(
+                  context,
+                  widget.repository.database,
+                );
+                if (id != null && mounted) await _reload();
+              },
+              icon: const Icon(Icons.add_circle_outline),
+            ),
+          ],
+        ),
+        Flexible(
+          child: FutureBuilder<List<Map<String, Object?>>>(
+            future: _accounts,
+            builder: (context, result) {
+              if (!result.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (result.data!.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    'Add your eSewa, Khalti, bank, or cash accounts to track where your money is.',
+                  ),
+                );
+              }
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final account in result.data!)
+                    ListTile(
+                      leading: Icon(_accountIcon(account['kind']! as String)),
+                      title: Text(account['name']! as String),
+                      subtitle: Text(
+                        _accountKindLabel(account['kind']! as String),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            formatNpr(
+                              (account['balance_minor'] as num).toInt(),
+                            ),
+                          ),
+                          PopupMenuButton<String>(
+                            onSelected: (action) async {
+                              if (action == 'edit') {
+                                final id = await showFinanceAccountEditor(
+                                  context,
+                                  widget.repository.database,
+                                  initial: account,
+                                );
+                                if (id != null && mounted) await _reload();
+                              } else if (action == 'delete') {
+                                await widget.repository.deleteAccount(
+                                  account['id']! as String,
+                                );
+                                if (mounted) await _reload();
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem(value: 'edit', child: Text('Edit')),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+String _accountKindLabel(String kind) => switch (kind) {
+  'bank' => 'Bank account',
+  'ewallet' => 'Digital wallet',
+  'cash' => 'Cash',
+  _ => 'Other account',
+};
+
+class _FinanceAccountEditor extends StatefulWidget {
+  const _FinanceAccountEditor({required this.repository, this.initial});
+  final FinanceRepository repository;
+  final Map<String, Object?>? initial;
+
+  @override
+  State<_FinanceAccountEditor> createState() => _FinanceAccountEditorState();
+}
+
+class _FinanceAccountEditorState extends State<_FinanceAccountEditor> {
+  final _form = GlobalKey<FormState>();
+  late String _kind = widget.initial?['kind'] as String? ?? 'bank';
+  late final TextEditingController _name = TextEditingController(
+    text: widget.initial?['name'] as String? ?? '',
+  );
+  late final TextEditingController _balance = TextEditingController(
+    text: widget.initial == null
+        ? ''
+        : ((widget.initial!['opening_balance_minor'] as num).toInt() / 100)
+              .toStringAsFixed(2),
+  );
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _balance.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(widget.initial == null ? 'Add account' : 'Edit account'),
+    content: Form(
+      key: _form,
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _kind,
+              decoration: const InputDecoration(labelText: 'Account type'),
+              items: const [
+                DropdownMenuItem(value: 'bank', child: Text('Bank')),
+                DropdownMenuItem(
+                  value: 'ewallet',
+                  child: Text('Digital wallet'),
+                ),
+                DropdownMenuItem(value: 'cash', child: Text('Cash')),
+                DropdownMenuItem(value: 'other', child: Text('Other')),
+              ],
+              onChanged: (value) => setState(() {
+                _kind = value ?? 'bank';
+                if (widget.initial == null && _kind == 'cash') {
+                  _name.text = 'Cash';
+                }
+                if (widget.initial == null && _kind == 'ewallet') {
+                  _name.text = 'eSewa';
+                }
+                if (widget.initial == null && _kind == 'bank') _name.clear();
+              }),
+            ),
+            if (_kind == 'ewallet')
+              DropdownButtonFormField<String>(
+                initialValue: ['eSewa', 'Khalti'].contains(_name.text)
+                    ? _name.text
+                    : 'eSewa',
+                decoration: const InputDecoration(labelText: 'Wallet'),
+                items: const [
+                  DropdownMenuItem(value: 'eSewa', child: Text('eSewa')),
+                  DropdownMenuItem(value: 'Khalti', child: Text('Khalti')),
+                ],
+                onChanged: (value) => _name.text = value ?? 'eSewa',
+              )
+            else
+              TextFormField(
+                controller: _name,
+                decoration: InputDecoration(
+                  labelText: _kind == 'bank' ? 'Bank name' : 'Account name',
+                ),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Enter an account name'
+                    : null,
+              ),
+            TextFormField(
+              controller: _balance,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Available balance (NPR)',
+                prefixText: 'Rs. ',
+              ),
+              validator: (value) {
+                final amount = double.tryParse(value ?? '0');
+                return amount == null || amount < 0
+                    ? 'Enter a valid balance'
+                    : null;
+              },
+            ),
+          ],
+        ),
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('Save account')),
+    ],
+  );
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    try {
+      final id = await widget.repository.saveAccount(
+        id: widget.initial?['id'] as String?,
+        kind: _kind,
+        name: _name.text.trim(),
+        openingBalanceMinor: ((double.tryParse(_balance.text) ?? 0) * 100)
+            .round(),
+      );
+      if (mounted) Navigator.pop(context, id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('An account with this name already exists.'),
+          ),
+        );
+      }
+    }
   }
 }
 

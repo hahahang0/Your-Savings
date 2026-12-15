@@ -7,7 +7,7 @@ import 'package:sqflite_sqlcipher/sqflite.dart' as sqlcipher;
 import 'package:sqflite_sqlcipher/sqlite_api.dart'
     show Database, DatabaseFactory, OpenDatabaseOptions;
 
-const int appDatabaseSchemaVersion = 3;
+const int appDatabaseSchemaVersion = 4;
 
 class AppDatabase {
   AppDatabase() : _testingFactory = null, _testingPath = null;
@@ -59,6 +59,19 @@ class AppDatabase {
           'ALTER TABLE metal_price_cache ADD COLUMN change_percent REAL',
         );
       }
+      if (oldVersion < 4) {
+        await _createFinanceAccountsTable(database);
+        await database.execute(
+          'ALTER TABLE transactions ADD COLUMN account_id TEXT REFERENCES finance_accounts(id) ON DELETE SET NULL',
+        );
+        await database.insert('categories', {
+          'id': 'default-12',
+          'name': 'Salary',
+          'icon_code': 0xe8f9,
+          'color_value': 0xff4f8063,
+          'is_default': 1,
+        }, conflictAlgorithm: sqlcipher.ConflictAlgorithm.ignore);
+      }
     }
 
     if (_testingFactory case final factory?) {
@@ -106,6 +119,20 @@ class AppDatabase {
   }
 }
 
+Future<void> _createFinanceAccountsTable(Database database) =>
+    database.execute('''
+  CREATE TABLE finance_accounts (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('ewallet', 'bank', 'cash', 'other')),
+    name TEXT NOT NULL,
+    opening_balance_minor INTEGER NOT NULL DEFAULT 0 CHECK(opening_balance_minor >= 0),
+    balance_minor INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(kind, name)
+  )
+''');
+
 Future<void> _createSchema(Database database) async {
   await database.execute('''
     CREATE TABLE categories (
@@ -116,6 +143,7 @@ Future<void> _createSchema(Database database) async {
       is_default INTEGER NOT NULL DEFAULT 0
     )
   ''');
+  await _createFinanceAccountsTable(database);
   await database.execute('''
     CREATE TABLE transactions (
       id TEXT PRIMARY KEY,
@@ -126,7 +154,9 @@ Future<void> _createSchema(Database database) async {
       note TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
-      FOREIGN KEY(category_id) REFERENCES categories(id) ON DELETE SET NULL
+      account_id TEXT,
+      FOREIGN KEY(category_id) REFERENCES categories(id) ON DELETE SET NULL,
+      FOREIGN KEY(account_id) REFERENCES finance_accounts(id) ON DELETE SET NULL
     )
   ''');
   await database.execute('''
@@ -225,6 +255,7 @@ Future<void> _seedDefaultCategories(Database database) async {
     (name: 'Utilities', icon: 0xe1ff, color: 0xffc28d55),
     (name: 'Personal Care', icon: 0xe87c, color: 0xffb47891),
     (name: 'Other', icon: 0xe5d3, color: 0xff888888),
+    (name: 'Salary', icon: 0xe8f9, color: 0xff4f8063),
   ];
   final batch = database.batch();
   for (var index = 0; index < categories.length; index++) {

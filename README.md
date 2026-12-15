@@ -8,6 +8,8 @@ See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for the phased delivery pla
 
 ## Development
 
+Finance tracking supports multiple cash, bank, and e-wallet accounts, including eSewa and Khalti. Opening balances are tracked alongside income and expenses assigned to each account. The global add action sits in the center of the bottom navigation, and Salary is available as an income category.
+
 Use the Flutter SDK version specified by `pubspec.yaml` (`^3.14.0` Dart, Flutter 3.47 or newer). On this machine, Flutter is installed at `C:\Users\DELL\Develop\flutter\bin\flutter.bat`.
 
 ```powershell
