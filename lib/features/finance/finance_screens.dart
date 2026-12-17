@@ -168,48 +168,49 @@ class _FinanceScreenState extends State<FinanceScreen> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: SegmentedButton<EntryKind?>(
-                    segments: const [
-                      ButtonSegment(value: null, label: Text('All')),
-                      ButtonSegment(
-                        value: EntryKind.expense,
-                        label: Text('Out'),
+                SegmentedButton<EntryKind?>(
+                  segments: const [
+                    ButtonSegment(value: null, label: Text('All')),
+                    ButtonSegment(value: EntryKind.expense, label: Text('Out')),
+                    ButtonSegment(value: EntryKind.income, label: Text('In')),
+                  ],
+                  selected: {_kind},
+                  onSelectionChanged: (value) => setState(() {
+                    _kind = value.first;
+                    _rows = _load();
+                  }),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    IconButton(
+                      tooltip: 'Filter by date',
+                      onPressed: _selectRange,
+                      icon: Icon(
+                        _range == null
+                            ? Icons.date_range_outlined
+                            : Icons.filter_alt_rounded,
                       ),
-                      ButtonSegment(value: EntryKind.income, label: Text('In')),
-                    ],
-                    selected: {_kind},
-                    onSelectionChanged: (value) => setState(() {
-                      _kind = value.first;
-                      _rows = _load();
-                    }),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Filter by date',
-                  onPressed: _selectRange,
-                  icon: Icon(
-                    _range == null
-                        ? Icons.date_range_outlined
-                        : Icons.filter_alt_rounded,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Manage accounts',
-                  onPressed: _manageAccounts,
-                  icon: const Icon(Icons.account_balance_wallet_outlined),
-                ),
-                IconButton(
-                  tooltip: 'Manage categories',
-                  onPressed: _manageCategories,
-                  icon: const Icon(Icons.category_outlined),
-                ),
-                IconButton(
-                  tooltip: 'Spending limits',
-                  onPressed: _editBudgets,
-                  icon: const Icon(Icons.tune_rounded),
+                    ),
+                    IconButton(
+                      tooltip: 'Manage accounts',
+                      onPressed: _manageAccounts,
+                      icon: const Icon(Icons.account_balance_wallet_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Manage categories',
+                      onPressed: _manageCategories,
+                      icon: const Icon(Icons.category_outlined),
+                    ),
+                    IconButton(
+                      tooltip: 'Spending limits',
+                      onPressed: _editBudgets,
+                      icon: const Icon(Icons.tune_rounded),
+                    ),
+                  ],
                 ),
               ],
             ),
